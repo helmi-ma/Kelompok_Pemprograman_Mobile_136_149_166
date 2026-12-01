@@ -100,6 +100,15 @@ function RootLayoutNav() {
         />
 
         <Stack.Screen
+          name="camera"
+          options={{
+            headerShown: false,
+            animation: "slide_from_right",
+            gestureEnabled: false,
+          }}
+        />
+
+        <Stack.Screen
           name="my-spots"
           options={{
             headerShown: false,
