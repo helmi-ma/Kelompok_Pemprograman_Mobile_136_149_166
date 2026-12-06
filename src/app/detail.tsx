@@ -1,6 +1,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import * as ImagePicker from "expo-image-picker";
 import {
   ActivityIndicator,
   Alert,
@@ -20,6 +21,8 @@ type ReviewPhoto = {
   id: string;
   photo_url: string;
   reviewer_name: string;
+  rating: number;
+  comment: string;
   created_at: string;
 };
 
@@ -27,13 +30,19 @@ export default function DetailScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
 
-  const [saving, setSaving] = useState(false);
+  const [savingFavorite, setSavingFavorite] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [loadingPhotos, setLoadingPhotos] = useState(false);
 
-  const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
-  const [reviewRating, setReviewRating] = useState("5");
+  // Foto dari kamera atau galeri menggunakan state yang sama
+  const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
+  const [photoSource, setPhotoSource] = useState("");
+
+  // Rating dan komentar
+  const [reviewRating, setReviewRating] = useState(5);
   const [reviewComment, setReviewComment] = useState("");
+
+  // Data foto yang sudah tersimpan
   const [reviewPhotos, setReviewPhotos] = useState<ReviewPhoto[]>([]);
 
   const {
@@ -60,28 +69,29 @@ export default function DetailScreen() {
 
   const cafeId = Number(id);
 
-  // Menerima foto dari halaman kamera
+  // Menerima foto dari kamera Rudi
   useEffect(() => {
     if (capturedPhotoParam) {
       const photo = Array.isArray(capturedPhotoParam)
         ? capturedPhotoParam[0]
         : capturedPhotoParam;
 
-      setCapturedPhoto(photo);
+      setSelectedPhoto(photo);
+      setPhotoSource("Kamera");
     }
   }, [capturedPhotoParam]);
 
-  // Mengambil foto yang sudah tersimpan
+  // Mengambil foto yang sudah tersimpan di Supabase
   const loadReviewPhotos = async () => {
     if (!Number.isFinite(cafeId) || cafeId <= 0) return;
 
     setLoadingPhotos(true);
 
     try {
-      // Ambil semua review untuk cafe ini
+      // Mengambil review berdasarkan cafe
       const { data: reviews, error: reviewError } = await supabase
         .from("reviews")
-        .select("id, reviewer_name")
+        .select("id, reviewer_name, rating, comment")
         .eq("cafe_id", cafeId);
 
       if (reviewError) throw reviewError;
@@ -93,7 +103,7 @@ export default function DetailScreen() {
 
       const reviewIds = reviews.map((review) => review.id);
 
-      // Ambil foto berdasarkan review_id
+      // Mengambil foto berdasarkan review_id
       const { data: photos, error: photoError } = await supabase
         .from("review_photos")
         .select("id, photo_url, review_id, created_at")
@@ -102,7 +112,7 @@ export default function DetailScreen() {
 
       if (photoError) throw photoError;
 
-      const photoList: ReviewPhoto[] = (photos || []).map((photo) => {
+      const formattedPhotos: ReviewPhoto[] = (photos || []).map((photo) => {
         const relatedReview = reviews.find(
           (review) => review.id === photo.review_id
         );
@@ -110,14 +120,16 @@ export default function DetailScreen() {
         return {
           id: photo.id,
           photo_url: photo.photo_url,
-          created_at: photo.created_at,
           reviewer_name: relatedReview?.reviewer_name || "Pengguna",
+          rating: relatedReview?.rating || 5,
+          comment: relatedReview?.comment || "",
+          created_at: photo.created_at,
         };
       });
 
-      setReviewPhotos(photoList);
+      setReviewPhotos(formattedPhotos);
     } catch (error: any) {
-      console.error("Gagal mengambil foto:", error.message);
+      console.log("Gagal mengambil foto:", error.message);
     } finally {
       setLoadingPhotos(false);
     }
@@ -127,7 +139,7 @@ export default function DetailScreen() {
     loadReviewPhotos();
   }, [id]);
 
-  // Navigasi kembali
+  // Kembali ke halaman sebelumnya
   const handleBackNavigation = () => {
     if (router.canGoBack()) {
       router.back();
@@ -136,7 +148,7 @@ export default function DetailScreen() {
     }
   };
 
-  // Membuka kamera
+  // Membuka kamera langsung
   const handleOpenCamera = () => {
     router.push({
       pathname: "/camera",
@@ -153,11 +165,155 @@ export default function DetailScreen() {
     });
   };
 
-  // Menyimpan cafe ke favorit
-  const handleSaveFavorite = async () => {
-    if (saving) return;
+  // Membuka galeri menggunakan Expo Image Picker
+  const handlePickImage = async () => {
+    try {
+      const permission =
+        await ImagePicker.requestMediaLibraryPermissionsAsync();
 
-    setSaving(true);
+      if (!permission.granted) {
+        Alert.alert(
+          "Izin Galeri Diperlukan",
+          "Izinkan aplikasi mengakses galeri untuk memilih foto."
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        quality: 0.8,
+      });
+
+      if (!result.canceled && result.assets.length > 0) {
+        setSelectedPhoto(result.assets[0].uri);
+        setPhotoSource("Galeri");
+      }
+    } catch (error: any) {
+      Alert.alert("Gagal Membuka Galeri", error.message);
+    }
+  };
+
+  // Menghapus foto sementara
+  const handleRemovePhoto = () => {
+    setSelectedPhoto(null);
+    setPhotoSource("");
+  };
+
+  // Mengirim rating, komentar, dan foto
+  const handleSubmitReview = async () => {
+    if (submitting) return;
+
+    if (!Number.isFinite(cafeId) || cafeId <= 0) {
+      Alert.alert("Gagal", "ID cafe tidak valid.");
+      return;
+    }
+
+    if (!reviewComment.trim()) {
+      Alert.alert(
+        "Komentar Kosong",
+        "Silakan tuliskan pengalamanmu terlebih dahulu."
+      );
+      return;
+    }
+
+    setSubmitting(true);
+
+    try {
+      // Memeriksa akun yang sedang login
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+
+      if (userError) throw userError;
+
+      if (!user) {
+        Alert.alert(
+          "Login Diperlukan",
+          "Silakan login terlebih dahulu untuk mengirim review."
+        );
+        return;
+      }
+
+      const reviewerName =
+        user.user_metadata?.full_name ||
+        user.user_metadata?.name ||
+        user.email?.split("@")[0] ||
+        "Pengguna";
+
+      // 1. Menyimpan review ke tabel reviews
+      const { data: newReview, error: reviewError } = await supabase
+        .from("reviews")
+        .insert({
+          cafe_id: cafeId,
+          user_id: user.id,
+          reviewer_name: reviewerName,
+          rating: reviewRating,
+          comment: reviewComment.trim(),
+        })
+        .select("id")
+        .single();
+
+      if (reviewError) throw reviewError;
+
+      // 2. Upload foto jika pengguna memilih atau mengambil foto
+      let photoUploadFailed = false;
+      let photoErrorMessage = "";
+
+      if (selectedPhoto) {
+        try {
+          await uploadReviewPhoto(
+            selectedPhoto,
+            cafeId,
+            newReview.id
+          );
+        } catch (error: any) {
+          photoUploadFailed = true;
+          photoErrorMessage = error.message;
+          console.error("Upload foto gagal:", error);
+        }
+      }
+
+      // 3. Membersihkan form
+      setReviewComment("");
+      setReviewRating(5);
+      setSelectedPhoto(null);
+      setPhotoSource("");
+
+      // 4. Memuat ulang foto dari Supabase
+      await loadReviewPhotos();
+
+      if (photoUploadFailed) {
+        Alert.alert(
+          "Review Tersimpan",
+          `Review berhasil disimpan, tetapi upload foto gagal: ${photoErrorMessage}`
+        );
+      } else {
+        Alert.alert(
+          "Berhasil!",
+          selectedPhoto
+            ? "Review dan foto berhasil disimpan."
+            : "Review berhasil disimpan."
+        );
+      }
+    } catch (error: any) {
+      console.error("Submit review error:", error);
+
+      Alert.alert(
+        "Gagal Mengirim Review",
+        error.message || "Terjadi kesalahan."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Menyimpan cafe ke Catatan Nongkrongku
+  const handleSaveFavorite = async () => {
+    if (savingFavorite) return;
+
+    setSavingFavorite(true);
 
     try {
       const {
@@ -191,113 +347,7 @@ export default function DetailScreen() {
     } catch (error: any) {
       Alert.alert("Gagal Menyimpan", error.message);
     } finally {
-      setSaving(false);
-    }
-  };
-
-  // Mengirim ulasan dan mengunggah foto
-  const handleSubmitReview = async () => {
-    if (submitting) return;
-
-    if (!Number.isFinite(cafeId) || cafeId <= 0) {
-      Alert.alert("Gagal", "ID cafe tidak valid.");
-      return;
-    }
-
-    const numericRating = Number(reviewRating);
-
-    if (
-      !Number.isInteger(numericRating) ||
-      numericRating < 1 ||
-      numericRating > 5
-    ) {
-      Alert.alert("Rating tidak valid", "Masukkan rating antara 1 sampai 5.");
-      return;
-    }
-
-    if (!reviewComment.trim()) {
-      Alert.alert("Komentar kosong", "Silakan tuliskan komentar ulasan.");
-      return;
-    }
-
-    setSubmitting(true);
-
-    try {
-      const {
-        data: { user },
-        error: userError,
-      } = await supabase.auth.getUser();
-
-      if (userError) throw userError;
-
-      if (!user) {
-        Alert.alert("Info", "Silakan login terlebih dahulu.");
-        return;
-      }
-
-      const reviewerName =
-        user.user_metadata?.full_name ||
-        user.user_metadata?.name ||
-        user.email?.split("@")[0] ||
-        "Pengguna";
-
-      // 1. Simpan ulasan terlebih dahulu
-      const { data: newReview, error: reviewError } = await supabase
-        .from("reviews")
-        .insert({
-          cafe_id: cafeId,
-          user_id: user.id,
-          reviewer_name: reviewerName,
-          rating: numericRating,
-          comment: reviewComment.trim(),
-        })
-        .select("id")
-        .single();
-
-      if (reviewError) throw reviewError;
-
-      // 2. Upload foto jika pengguna mengambil foto
-      if (capturedPhoto) {
-        try {
-          await uploadReviewPhoto(
-            capturedPhoto,
-            cafeId,
-            newReview.id
-          );
-        } catch (photoError: any) {
-          console.error("Upload foto gagal:", photoError);
-
-          await loadReviewPhotos();
-
-          Alert.alert(
-            "Ulasan tersimpan, foto gagal diunggah",
-            `Ulasan kamu berhasil disimpan, tetapi foto gagal diunggah.\n\n${photoError.message}`
-          );
-
-          setReviewComment("");
-          setReviewRating("5");
-          return;
-        }
-      }
-
-      // 3. Perbarui daftar foto
-      setCapturedPhoto(null);
-      setReviewComment("");
-      setReviewRating("5");
-
-      await loadReviewPhotos();
-
-      Alert.alert(
-        "Berhasil!",
-        capturedPhoto
-          ? "Ulasan dan foto berhasil disimpan."
-          : "Ulasan berhasil disimpan."
-      );
-    } catch (error: any) {
-      console.error("Submit review error:", error);
-      Alert.alert("Gagal Mengirim Ulasan", error.message);
-    } finally {
-      setSubmitting(false);
+      setSavingFavorite(false);
     }
   };
 
@@ -309,9 +359,10 @@ export default function DetailScreen() {
         paddingBottom: insets.bottom + 24,
       }}
     >
+      {/* Gambar utama cafe */}
       {gambar ? (
         <Image
-          source={{ uri: gambar }}
+          source={{ uri: String(gambar) }}
           style={styles.image}
           resizeMode="cover"
         />
@@ -322,7 +373,9 @@ export default function DetailScreen() {
 
         <Text style={styles.title}>{nama}</Text>
 
-        <Text style={styles.rating}>⭐ Rating: {rating}</Text>
+        <Text style={styles.rating}>
+          ⭐ Rating Cafe: {rating}
+        </Text>
 
         {/* Informasi cafe */}
         <View style={styles.infoCard}>
@@ -342,83 +395,109 @@ export default function DetailScreen() {
 
         <Text style={styles.idText}>ID Tempat: {id}</Text>
 
-        {/* Form ulasan */}
-        <View style={styles.photoSection}>
-          <Text style={styles.photoTitle}>Tulis Ulasan</Text>
-
-          <Text style={styles.photoDescription}>
-            Bagikan pengalamanmu saat mengunjungi cafe ini.
+        {/* SATU SECTION: KAMERA, GALERI, REVIEW, DAN RATING */}
+        <View style={styles.reviewCard}>
+          <Text style={styles.sectionTitle}>
+            Foto & Review Cafe
           </Text>
 
-          <Text style={styles.label}>Rating (1-5)</Text>
+          <Text style={styles.description}>
+            Bagikan pengalamanmu dengan foto dan ulasan cafe ini.
+          </Text>
 
-          <TextInput
-            style={styles.input}
-            value={reviewRating}
-            onChangeText={setReviewRating}
-            keyboardType="numeric"
-            maxLength={1}
-            placeholder="Masukkan rating 1-5"
-          />
-
-          <Text style={styles.label}>Komentar</Text>
-
-          <TextInput
-            style={[styles.input, styles.commentInput]}
-            value={reviewComment}
-            onChangeText={setReviewComment}
-            placeholder="Ceritakan pengalamanmu di cafe ini..."
-            multiline
-            textAlignVertical="top"
-          />
-
-          {/* Foto sementara */}
-          <Text style={styles.label}>Foto Cafe</Text>
-
-          {capturedPhoto ? (
+          {/* Preview foto */}
+          {selectedPhoto ? (
             <View>
               <Image
-                source={{ uri: capturedPhoto }}
-                style={styles.capturedImage}
+                source={{ uri: selectedPhoto }}
+                style={styles.previewImage}
                 resizeMode="cover"
               />
 
-              <Text style={styles.photoSuccess}>
-                ✓ Foto siap diunggah
+              <Text style={styles.photoSourceText}>
+                Foto dipilih dari: {photoSource}
               </Text>
+
+              <TouchableOpacity
+                style={styles.removeButton}
+                onPress={handleRemovePhoto}
+              >
+                <Text style={styles.removeText}>
+                  Hapus Foto Pilihan
+                </Text>
+              </TouchableOpacity>
             </View>
           ) : (
             <View style={styles.emptyPhoto}>
-              <Text style={styles.emptyPhotoIcon}>📷</Text>
-              <Text style={styles.emptyPhotoText}>
-                Belum ada foto yang diambil
+              <Text style={styles.cameraIcon}>📷</Text>
+
+              <Text style={styles.emptyText}>
+                Belum ada foto dipilih
               </Text>
             </View>
           )}
 
+          {/* Dua tombol foto */}
           <TouchableOpacity
-            style={styles.cameraButton}
+            style={styles.photoButton}
             onPress={handleOpenCamera}
             activeOpacity={0.8}
           >
-            <Text style={styles.cameraButtonText}>
-              📷 Ambil Foto Cafe
+            <Text style={styles.buttonText}>
+              📷 Ambil Foto dari Kamera
             </Text>
           </TouchableOpacity>
 
-          {capturedPhoto ? (
-            <TouchableOpacity
-              style={styles.removePhotoButton}
-              onPress={() => setCapturedPhoto(null)}
-            >
-              <Text style={styles.removePhotoText}>
-                Hapus Foto Sementara
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-
           <TouchableOpacity
-            style={styles.submitButton}
+            style={styles.galleryButton}
+            onPress={handlePickImage}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.buttonText}>
+              🖼️ Pilih Foto dari Galeri
+            </Text>
+          </TouchableOpacity>
+
+          {/* Rating bintang */}
+          <Text style={styles.labelReview}>
+            Berikan Rating
+          </Text>
+
+          <View style={styles.stars}>
+            {[1, 2, 3, 4, 5].map((star) => (
+              <TouchableOpacity
+                key={star}
+                onPress={() => setReviewRating(star)}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.star}>
+                  {star <= reviewRating ? "⭐" : "☆"}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <Text style={styles.ratingCaption}>
+            {reviewRating} dari 5 bintang
+          </Text>
+
+          {/* Input komentar */}
+          <TextInput
+            style={styles.reviewInput}
+            value={reviewComment}
+            onChangeText={setReviewComment}
+            placeholder="Tulis pengalamanmu di cafe ini..."
+            placeholderTextColor="#94A3B8"
+            multiline
+            textAlignVertical="top"
+          />
+
+          {/* Tombol submit */}
+          <TouchableOpacity
+            style={[
+              styles.submitButton,
+              submitting && styles.disabledButton,
+            ]}
             onPress={handleSubmitReview}
             disabled={submitting}
             activeOpacity={0.8}
@@ -426,34 +505,47 @@ export default function DetailScreen() {
             {submitting ? (
               <ActivityIndicator color="#FFFFFF" />
             ) : (
-              <Text style={styles.cameraButtonText}>
-                Kirim Ulasan dan Foto
+              <Text style={styles.buttonText}>
+                Kirim Review dan Foto
               </Text>
             )}
           </TouchableOpacity>
-        </View>
 
-        {/* Foto yang sudah tersimpan */}
-        <View style={styles.photoSection}>
-          <Text style={styles.photoTitle}>Foto Pengunjung</Text>
+          {/* Foto tersimpan */}
+          <View style={styles.sectionDivider} />
+
+          <Text style={styles.sectionTitle}>
+            Foto Review Pengunjung
+          </Text>
 
           {loadingPhotos ? (
-            <ActivityIndicator color="#0D9488" />
+            <ActivityIndicator
+              color="#0D9488"
+              style={{ marginTop: 20 }}
+            />
           ) : reviewPhotos.length === 0 ? (
-            <Text style={styles.emptyPhotoText}>
-              Belum ada foto pengunjung.
+            <Text style={styles.emptyReviews}>
+              Belum ada foto review untuk cafe ini.
             </Text>
           ) : (
             reviewPhotos.map((photo) => (
-              <View key={photo.id} style={styles.savedPhotoCard}>
+              <View key={photo.id} style={styles.savedReview}>
                 <Image
                   source={{ uri: photo.photo_url }}
-                  style={styles.savedImage}
+                  style={styles.savedPhoto}
                   resizeMode="cover"
                 />
 
-                <Text style={styles.uploaderName}>
+                <Text style={styles.savedUploader}>
                   Diunggah oleh: {photo.reviewer_name}
+                </Text>
+
+                <Text style={styles.savedRating}>
+                  {"⭐".repeat(photo.rating)}
+                </Text>
+
+                <Text style={styles.savedComment}>
+                  {photo.comment}
                 </Text>
 
                 <Text style={styles.photoDate}>
@@ -464,17 +556,17 @@ export default function DetailScreen() {
           )}
         </View>
 
-        {/* Simpan favorit */}
+        {/* Simpan cafe ke Catatan Nongkrongku */}
         <TouchableOpacity
           style={styles.saveCloudButton}
           onPress={handleSaveFavorite}
           activeOpacity={0.8}
-          disabled={saving}
+          disabled={savingFavorite}
         >
-          {saving ? (
+          {savingFavorite ? (
             <ActivityIndicator color="#FFFFFF" />
           ) : (
-            <Text style={styles.customBackButtonText}>
+            <Text style={styles.buttonText}>
               ★ Simpan ke Catatanku (Cloud)
             </Text>
           )}
@@ -482,11 +574,11 @@ export default function DetailScreen() {
 
         {/* Kembali */}
         <TouchableOpacity
-          style={styles.customBackButton}
+          style={styles.backButton}
           onPress={handleBackNavigation}
           activeOpacity={0.8}
         >
-          <Text style={styles.customBackButtonText}>
+          <Text style={styles.buttonText}>
             Kembali ke Beranda
           </Text>
         </TouchableOpacity>
@@ -500,31 +592,37 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#F8FAFC",
   },
+
   image: {
     width: "100%",
     height: 240,
     backgroundColor: "#E2E8F0",
   },
+
   content: {
     padding: 20,
   },
+
   category: {
     color: "#0D9488",
     fontSize: 14,
     fontWeight: "600",
     marginBottom: 8,
   },
+
   title: {
     color: "#0F172A",
     fontSize: 26,
     fontWeight: "bold",
     marginBottom: 12,
   },
+
   rating: {
     color: "#334155",
     fontSize: 16,
     marginBottom: 20,
   },
+
   infoCard: {
     backgroundColor: "#FFFFFF",
     padding: 16,
@@ -533,152 +631,224 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#E2E8F0",
   },
+
   label: {
     color: "#64748B",
     fontSize: 13,
     marginBottom: 6,
-    marginTop: 10,
   },
+
   value: {
     color: "#0F172A",
     fontSize: 16,
     fontWeight: "500",
   },
+
   idText: {
     color: "#94A3B8",
     fontSize: 12,
     marginTop: 8,
   },
-  photoSection: {
+
+  // Satu card seluruh fitur Helmi dan Rudi
+  reviewCard: {
     backgroundColor: "#FFFFFF",
-    padding: 16,
-    marginTop: 20,
-    borderRadius: 12,
+    padding: 18,
+    marginTop: 22,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: "#E2E8F0",
   },
-  photoTitle: {
-    fontSize: 19,
+
+  sectionTitle: {
+    color: "#0F172A",
+    fontSize: 22,
     fontWeight: "bold",
-    color: "#0F172A",
-    marginBottom: 8,
+    marginBottom: 10,
   },
-  photoDescription: {
-    fontSize: 13,
+
+  description: {
+    fontSize: 14,
     color: "#64748B",
-    marginBottom: 14,
+    marginBottom: 18,
+    lineHeight: 21,
   },
-  input: {
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 10,
-    padding: 12,
-    fontSize: 15,
-    color: "#0F172A",
-    marginBottom: 8,
-  },
-  commentInput: {
-    height: 110,
-  },
+
   emptyPhoto: {
-    height: 150,
+    height: 180,
     backgroundColor: "#F1F5F9",
-    borderRadius: 10,
+    borderRadius: 12,
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 14,
+    marginBottom: 16,
   },
-  emptyPhotoIcon: {
-    fontSize: 35,
-    marginBottom: 8,
+
+  cameraIcon: {
+    fontSize: 42,
+    marginBottom: 10,
   },
-  emptyPhotoText: {
+
+  emptyText: {
     color: "#64748B",
-    fontSize: 13,
-    marginVertical: 8,
+    fontSize: 14,
   },
-  capturedImage: {
+
+  previewImage: {
     width: "100%",
     height: 220,
-    borderRadius: 10,
+    borderRadius: 12,
     marginBottom: 8,
   },
-  photoSuccess: {
+
+  photoSourceText: {
     color: "#16A34A",
-    fontWeight: "600",
     fontSize: 13,
-    marginBottom: 12,
+    fontWeight: "600",
+    marginTop: 6,
   },
-  cameraButton: {
-    backgroundColor: "#246A59",
-    paddingVertical: 15,
-    borderRadius: 10,
+
+  removeButton: {
     alignItems: "center",
-    marginTop: 8,
+    padding: 10,
   },
-  cameraButtonText: {
+
+  removeText: {
+    color: "#DC2626",
+    fontWeight: "600",
+  },
+
+  photoButton: {
+    backgroundColor: "#246A59",
+    paddingVertical: 16,
+    borderRadius: 12,
+    alignItems: "center",
+    marginBottom: 10,
+  },
+
+  galleryButton: {
+    backgroundColor: "#246A59",
+    paddingVertical: 16,
+    borderRadius: 12,
+    alignItems: "center",
+    marginBottom: 22,
+  },
+
+  buttonText: {
     color: "#FFFFFF",
     fontSize: 15,
     fontWeight: "bold",
+    textAlign: "center",
   },
-  removePhotoButton: {
-    padding: 12,
+
+  labelReview: {
+    color: "#334155",
+    fontSize: 16,
+    fontWeight: "600",
+    marginBottom: 8,
+  },
+
+  stars: {
+    flexDirection: "row",
     alignItems: "center",
   },
-  removePhotoText: {
-    color: "#DC2626",
-    fontSize: 13,
-    fontWeight: "600",
+
+  star: {
+    fontSize: 36,
+    marginRight: 8,
   },
+
+  ratingCaption: {
+    color: "#64748B",
+    fontSize: 13,
+    marginTop: 6,
+    marginBottom: 14,
+  },
+
+  reviewInput: {
+    minHeight: 130,
+    borderWidth: 1,
+    borderColor: "#CBD5E1",
+    borderRadius: 12,
+    padding: 14,
+    fontSize: 15,
+    color: "#0F172A",
+    backgroundColor: "#FFFFFF",
+    marginBottom: 18,
+  },
+
   submitButton: {
     backgroundColor: "#0D9488",
-    paddingVertical: 15,
-    borderRadius: 10,
+    paddingVertical: 17,
+    borderRadius: 12,
     alignItems: "center",
-    marginTop: 12,
   },
-  savedPhotoCard: {
-    backgroundColor: "#F8FAFC",
-    borderRadius: 10,
-    padding: 10,
-    marginTop: 12,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
+
+  disabledButton: {
+    opacity: 0.6,
   },
-  savedImage: {
+
+  sectionDivider: {
+    height: 1,
+    backgroundColor: "#E2E8F0",
+    marginVertical: 24,
+  },
+
+  emptyReviews: {
+    color: "#64748B",
+    marginTop: 10,
+    textAlign: "center",
+  },
+
+  savedReview: {
+    marginTop: 16,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: "#E2E8F0",
+  },
+
+  savedPhoto: {
     width: "100%",
-    height: 220,
-    borderRadius: 8,
+    height: 210,
+    borderRadius: 12,
   },
-  uploaderName: {
+
+  savedUploader: {
     color: "#0F172A",
     fontSize: 14,
     fontWeight: "600",
     marginTop: 10,
   },
-  photoDate: {
-    color: "#64748B",
-    fontSize: 12,
-    marginTop: 4,
+
+  savedRating: {
+    fontSize: 17,
+    marginTop: 5,
   },
+
+  savedComment: {
+    fontSize: 14,
+    color: "#334155",
+    marginTop: 6,
+  },
+
+  photoDate: {
+    color: "#94A3B8",
+    fontSize: 12,
+    marginTop: 6,
+  },
+
   saveCloudButton: {
     backgroundColor: "#0D9488",
-    paddingVertical: 14,
-    borderRadius: 8,
+    paddingVertical: 15,
+    borderRadius: 10,
     alignItems: "center",
     marginTop: 24,
   },
-  customBackButton: {
+
+  backButton: {
     backgroundColor: "#246A59",
-    paddingVertical: 14,
-    borderRadius: 8,
+    paddingVertical: 15,
+    borderRadius: 10,
     alignItems: "center",
     marginTop: 12,
-  },
-  customBackButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "bold",
   },
 });
