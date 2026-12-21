@@ -5,6 +5,8 @@ import {
   Alert,
   FlatList,
   Image,
+  Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +14,13 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+
+import {
+  getNotificationPreference,
+  setNotificationPreference,
+} from "@/services/notificationPreferences";
+import * as Notifications from "expo-notifications";
+
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { supabase } from "@/lib/supabase";
@@ -22,6 +31,8 @@ const KATEGORI_LIST = ["Semua", "Kafe", "Workspace", "Outdoor", "Rooftop"];
 const ITEMS_PER_PAGE = 10;
 
 export default function HomeScreen() {
+  const [notificationModalVisible, setNotificationModalVisible] =
+    useState(false);
   const [dataNongkrong, setDataNongkrong] = useState<TempatNongkrong[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -58,7 +69,7 @@ export default function HomeScreen() {
         page,
         ITEMS_PER_PAGE,
         searchQuery,
-        kategoriTerpilih
+        kategoriTerpilih,
       );
       setDataNongkrong(result.data);
       setTotalPages(result.totalPages);
@@ -66,7 +77,7 @@ export default function HomeScreen() {
       setCurrentPage(result.page);
     } catch (err: any) {
       setErrorMessage(
-        err.message || "Terjadi kesalahan saat memuat data dari Supabase."
+        err.message || "Terjadi kesalahan saat memuat data dari Supabase.",
       );
     } finally {
       setIsLoading(false);
@@ -76,6 +87,73 @@ export default function HomeScreen() {
   useEffect(() => {
     loadFavorites();
   }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const checkNotificationPreference = async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user || !isMounted) return;
+
+      const preference = await getNotificationPreference();
+
+      if (preference === null && isMounted) {
+        setNotificationModalVisible(true);
+      }
+    };
+
+    checkNotificationPreference();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleEnableNotifications = async () => {
+    try {
+      if (Platform.OS === "android") {
+        await Notifications.setNotificationChannelAsync("default", {
+          name: "Notifikasi Nongkrongyuk",
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 250, 250, 250],
+          sound: "default",
+        });
+      }
+
+      const { status: existingStatus } =
+        await Notifications.getPermissionsAsync();
+
+      let finalStatus = existingStatus;
+
+      if (existingStatus !== "granted") {
+        const { status } = await Notifications.requestPermissionsAsync();
+        finalStatus = status;
+      }
+
+      if (finalStatus === "granted") {
+        await setNotificationPreference(true);
+        setNotificationModalVisible(false);
+        Alert.alert("Berhasil", "Notifikasi Nongkrongyuk berhasil diaktifkan.");
+      } else {
+        await setNotificationPreference(false);
+        setNotificationModalVisible(false);
+        Alert.alert(
+          "Izin Belum Diberikan",
+          "Kamu bisa mengaktifkan notifikasi kapan saja melalui halaman Profil.",
+        );
+      }
+    } catch (error) {
+      Alert.alert("Gagal", "Terjadi kesalahan saat mengatur notifikasi.");
+    }
+  };
+
+  const handleLaterNotifications = async () => {
+    await setNotificationPreference(false);
+    setNotificationModalVisible(false);
+  };
 
   useEffect(() => {
     setCurrentPage(1);
@@ -88,7 +166,10 @@ export default function HomeScreen() {
     } = await supabase.auth.getUser();
 
     if (!user) {
-      Alert.alert("Info", "Silakan login terlebih dahulu untuk menyimpan favorit.");
+      Alert.alert(
+        "Info",
+        "Silakan login terlebih dahulu untuk menyimpan favorit.",
+      );
       return;
     }
 
@@ -213,7 +294,10 @@ export default function HomeScreen() {
             return (
               <TouchableOpacity
                 key={`page-${p}`}
-                style={[styles.pageNumberBtn, isActive && styles.pageNumberBtnActive]}
+                style={[
+                  styles.pageNumberBtn,
+                  isActive && styles.pageNumberBtnActive,
+                ]}
                 onPress={() => handlePageChange(p)}
                 disabled={isLoading}
                 activeOpacity={0.7}
@@ -308,7 +392,12 @@ export default function HomeScreen() {
               onPress={() => handleToggleFavorite(item)}
               activeOpacity={0.8}
             >
-              <Text style={[styles.favButtonText, isFav && styles.favButtonTextActive]}>
+              <Text
+                style={[
+                  styles.favButtonText,
+                  isFav && styles.favButtonTextActive,
+                ]}
+              >
                 {isFav ? "♥" : "♡"}
               </Text>
             </TouchableOpacity>
@@ -320,6 +409,41 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
+      <Modal
+        visible={notificationModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={handleLaterNotifications}
+      >
+        <View style={styles.notificationOverlay}>
+          <View style={styles.notificationDialog}>
+            <Text style={styles.notificationIcon}>🔔</Text>
+
+            <Text style={styles.notificationTitle}>Aktifkan Notifikasi?</Text>
+
+            <Text style={styles.notificationDescription}>
+              Dapatkan pengingat tempat favorit, kunjungan, dan ulasan agar
+              pengalaman nongkrongmu tidak terlewat.
+            </Text>
+
+            <TouchableOpacity
+              style={styles.notificationEnableButton}
+              onPress={handleEnableNotifications}
+            >
+              <Text style={styles.notificationEnableText}>
+                Aktifkan Notifikasi
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.notificationLaterButton}
+              onPress={handleLaterNotifications}
+            >
+              <Text style={styles.notificationLaterText}>Nanti Saja</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
       <View style={styles.header}>
         <View style={styles.headerRow}>
           <Text style={styles.headerTitle}>Nongkrongyuk</Text>
@@ -382,6 +506,20 @@ export default function HomeScreen() {
             >
               <Text style={styles.dropdownIcon}>★</Text>
               <Text style={styles.dropdownText}>Favorit</Text>
+            </TouchableOpacity>
+
+            <View style={styles.dropdownDivider} />
+
+            <TouchableOpacity
+              style={styles.dropdownItem}
+              activeOpacity={0.7}
+              onPress={() => {
+                setMenuVisible(false);
+                router.push("/local");
+              }}
+            >
+              <Text style={styles.dropdownIcon}>🔔</Text>
+              <Text style={styles.dropdownText}>Notifikasi</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -446,7 +584,9 @@ export default function HomeScreen() {
       {isLoading ? (
         <View style={styles.centerContainer}>
           <ActivityIndicator size="large" color="#246A59" />
-          <Text style={styles.loadingText}>Mengambil data dari Supabase...</Text>
+          <Text style={styles.loadingText}>
+            Mengambil data dari Supabase...
+          </Text>
         </View>
       ) : errorMessage ? (
         /* Error */
@@ -454,7 +594,10 @@ export default function HomeScreen() {
           <Text style={styles.emptyTitle}>Gagal Memuat Data</Text>
           <Text style={styles.emptyText}>{errorMessage}</Text>
 
-          <TouchableOpacity style={styles.resetButton} onPress={() => loadData(currentPage)}>
+          <TouchableOpacity
+            style={styles.resetButton}
+            onPress={() => loadData(currentPage)}
+          >
             <Text style={styles.resetButtonText}>Coba Lagi</Text>
           </TouchableOpacity>
         </View>
@@ -963,4 +1106,67 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: "#FFFFFF",
   },
+
+
+  notificationOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 24,
+  },
+
+  notificationDialog: {
+    width: "100%",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 18,
+    padding: 24,
+    alignItems: "center",
+  },
+
+  notificationIcon: {
+    fontSize: 42,
+    marginBottom: 12,
+  },
+
+  notificationTitle: {
+    fontSize: 21,
+    fontWeight: "800",
+    color: "#1D302C",
+    textAlign: "center",
+  },
+
+  notificationDescription: {
+    fontSize: 14,
+    color: "#687370",
+    lineHeight: 21,
+    textAlign: "center",
+    marginTop: 10,
+    marginBottom: 22,
+  },
+
+  notificationEnableButton: {
+    width: "100%",
+    backgroundColor: "#246A59",
+    paddingVertical: 13,
+    borderRadius: 9,
+    alignItems: "center",
+  },
+
+  notificationEnableText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+
+  notificationLaterButton: {
+    paddingVertical: 13,
+  },
+
+  notificationLaterText: {
+    color: "#687370",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+
 });

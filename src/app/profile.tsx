@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -7,15 +7,119 @@ import {
   TouchableOpacity,
   View,
   ScrollView,
+  Switch,
+  Linking,
+  Platform,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-
+import { cancelAllSpotReminders } from "@/services/spotReminders";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
+import * as Notifications from "expo-notifications";
+import {
+  getNotificationPreference,
+  setNotificationPreference,
+} from "@/services/notificationPreferences";
 
 export default function ProfileScreen() {
   const { user, isLoading } = useAuth();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [isUpdatingNotifications, setIsUpdatingNotifications] = useState(false);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadNotificationPreference = async () => {
+      try {
+        const preference = await getNotificationPreference();
+
+        if (isMounted) {
+          setNotificationsEnabled(preference === true);
+        }
+      } catch {
+        Alert.alert(
+          "Gagal",
+          "Pengaturan notifikasi tidak dapat dimuat."
+        );
+      }
+    };
+
+    loadNotificationPreference();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleToggleNotifications = async (enabled: boolean) => {
+    if (isUpdatingNotifications) return;
+
+    setIsUpdatingNotifications(true);
+
+    try {
+      if (!enabled) {
+        await setNotificationPreference(false);
+        await cancelAllSpotReminders();
+        setNotificationsEnabled(false);
+        Alert.alert(
+          "Notifikasi Dimatikan",
+          "Semua pengingat otomatis Nongkrongyuk berhasil dibatalkan."
+        );
+        return;
+      }
+
+      if (Platform.OS === "android") {
+        await Notifications.setNotificationChannelAsync("default", {
+          name: "Notifikasi Nongkrongyuk",
+          importance: Notifications.AndroidImportance.MAX,
+          vibrationPattern: [0, 250, 250, 250],
+          sound: "default",
+        });
+      }
+
+      const { status: currentStatus, canAskAgain } =
+        await Notifications.getPermissionsAsync();
+
+      let finalStatus = currentStatus;
+
+      if (currentStatus !== "granted" && canAskAgain) {
+        const permission = await Notifications.requestPermissionsAsync();
+        finalStatus = permission.status;
+      }
+
+      if (finalStatus === "granted") {
+        await setNotificationPreference(true);
+        setNotificationsEnabled(true);
+        Alert.alert(
+          "Berhasil",
+          "Notifikasi Nongkrongyuk berhasil diaktifkan."
+        );
+      } else {
+        await setNotificationPreference(false);
+        setNotificationsEnabled(false);
+
+        Alert.alert(
+          "Izin Notifikasi Belum Aktif",
+          "Izinkan notifikasi melalui pengaturan perangkat agar Nongkrongyuk dapat mengirim pengingat.",
+          [
+            { text: "Nanti", style: "cancel" },
+            {
+              text: "Buka Pengaturan",
+              onPress: () => Linking.openSettings(),
+            },
+          ]
+        );
+      }
+    } catch {
+      Alert.alert(
+        "Gagal",
+        "Terjadi kesalahan saat mengubah pengaturan notifikasi."
+      );
+    } finally {
+      setIsUpdatingNotifications(false);
+    }
+  };
 
   // Fungsi Logout
   const handleLogout = async () => {
@@ -101,6 +205,26 @@ export default function ProfileScreen() {
               Anggota Nongkrongyuk
             </Text>
           </View>
+        </View>
+
+        <View style={styles.notificationCard}>
+          <View style={styles.notificationTextContainer}>
+            <Text style={styles.sectionTitle}>Notifikasi</Text>
+            <Text style={styles.notificationDescription}>
+              Aktifkan untuk menerima pengingat tempat favorit dan ulasan.
+            </Text>
+            <Text style={styles.notificationStatus}>
+              {notificationsEnabled ? "Notifikasi aktif" : "Notifikasi nonaktif"}
+            </Text>
+          </View>
+
+          <Switch
+            value={notificationsEnabled}
+            onValueChange={handleToggleNotifications}
+            disabled={isUpdatingNotifications}
+            trackColor={{ false: "#DCE5E1", true: "#A7D7C8" }}
+            thumbColor={notificationsEnabled ? "#246A59" : "#F4F4F4"}
+          />
         </View>
 
         <View style={styles.infoCard}>
@@ -233,6 +357,33 @@ const styles = StyleSheet.create({
     color: "#246A59",
     fontSize: 12,
     fontWeight: "700",
+  },
+  notificationCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    padding: 20,
+    marginTop: 20,
+    borderWidth: 1,
+    borderColor: "#E0E7E3",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  notificationTextContainer: {
+    flex: 1,
+  },
+  notificationDescription: {
+    color: "#687370",
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: -7,
+  },
+  notificationStatus: {
+    color: "#246A59",
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: 8,
   },
   infoCard: {
     backgroundColor: "#FFFFFF",

@@ -1,4 +1,3 @@
-
 import { useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
@@ -14,6 +13,11 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { supabase } from "@/lib/supabase";
+import {
+  scheduleVisitReminder,
+  scheduleReviewReminder,
+  cancelCafeReminders,
+} from "@/services/spotReminders";
 
 interface Cafe {
   id: number;
@@ -35,6 +39,8 @@ interface Spot {
   location: string | null;
   rating: number;
   created_at: string;
+  is_visited: boolean;
+  visited_at: string | null;
 }
 
 export default function MySpotsScreen() {
@@ -49,6 +55,7 @@ export default function MySpotsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [updatingSpotId, setUpdatingSpotId] = useState<string | null>(null);
 
   // AMBIL DAFTAR FAVORIT PENGGUNA
   const fetchSpots = async () => {
@@ -179,6 +186,16 @@ export default function MySpotsScreen() {
 
       setSpots((prev) => [data, ...prev]);
 
+      try {
+        await scheduleVisitReminder(
+          user.id,
+          selectedCafe.id,
+          selectedCafe.nama
+        );
+      } catch (notificationError) {
+        console.log("Gagal menjadwalkan pengingat:", notificationError);
+      }
+
       setSearchQuery("");
       setSelectedCafe(null);
       setSuggestions([]);
@@ -191,6 +208,62 @@ export default function MySpotsScreen() {
       Alert.alert("Gagal Menyimpan", error.message);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // UBAH STATUS KUNJUNGAN FAVORIT
+  const handleToggleVisited = async (item: Spot) => {
+    if (updatingSpotId) return;
+
+    const nextVisited = !item.is_visited;
+    setUpdatingSpotId(item.id);
+
+    try {
+      const { data, error } = await supabase
+        .from("spots")
+        .update({
+          is_visited: nextVisited,
+          visited_at: nextVisited ? new Date().toISOString() : null,
+        })
+        .eq("id", item.id)
+        .eq("user_id", item.user_id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      setSpots((prev) =>
+        prev.map((spot) => (spot.id === item.id ? data : spot))
+      );
+
+      try {
+        if (nextVisited) {
+          await scheduleReviewReminder(
+            item.user_id,
+            item.cafe_id,
+            item.name
+          );
+        } else {
+          await scheduleVisitReminder(
+            item.user_id,
+            item.cafe_id,
+            item.name
+          );
+        }
+      } catch (notificationError) {
+        console.log("Gagal mengatur pengingat:", notificationError);
+      }
+
+      Alert.alert(
+        nextVisited ? "Kunjungan Dicatat" : "Status Dibatalkan",
+        nextVisited
+          ? `${item.name} ditandai sudah dikunjungi.`
+          : `Status kunjungan ${item.name} berhasil dibatalkan.`
+      );
+    } catch (error: any) {
+      Alert.alert("Gagal Mengubah Status", error.message);
+    } finally {
+      setUpdatingSpotId(null);
     }
   };
 
@@ -219,6 +292,29 @@ export default function MySpotsScreen() {
             if (error) {
               setSpots(previousSpots);
               Alert.alert("Gagal Menghapus", error.message);
+            }
+            else {
+              try {
+                const {
+                  data: { user },
+                } = await supabase.auth.getUser();
+
+                const deletedSpot = previousSpots.find(
+                  (item) => item.id === id
+                );
+
+                if (user && deletedSpot) {
+                  await cancelCafeReminders(
+                    user.id,
+                    deletedSpot.cafe_id
+                  );
+                }
+              } catch (notificationError) {
+                console.log(
+                  "Gagal membatalkan pengingat:",
+                  notificationError
+                );
+              }
             }
           },
         },
@@ -404,12 +500,39 @@ export default function MySpotsScreen() {
                 </Text>
               </View>
 
-              <TouchableOpacity
-                onPress={() => handleDeleteSpot(item.id)}
-                style={styles.deleteBtn}
-              >
-                <Text style={styles.deleteText}>Hapus</Text>
-              </TouchableOpacity>
+              <View style={styles.spotActions}>
+                <TouchableOpacity
+                  onPress={() => handleToggleVisited(item)}
+                  style={[
+                    styles.visitedBtn,
+                    item.is_visited && styles.visitedBtnActive,
+                    updatingSpotId === item.id && styles.disabledBtn,
+                  ]}
+                  disabled={updatingSpotId !== null}
+                >
+                  {updatingSpotId === item.id ? (
+                    <ActivityIndicator size="small" color="#246A59" />
+                  ) : (
+                    <Text
+                      style={[
+                        styles.visitedText,
+                        item.is_visited && styles.visitedTextActive,
+                      ]}
+                    >
+                      {item.is_visited
+                        ? "Batalkan Kunjungan"
+                        : "Tandai Dikunjungi"}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => handleDeleteSpot(item.id)}
+                  style={styles.deleteBtn}
+                >
+                  <Text style={styles.deleteText}>Hapus</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           )}
         />
@@ -549,6 +672,7 @@ const styles = StyleSheet.create({
   },
   disabledBtn: {
     backgroundColor: "#9AAFA8",
+    opacity: 0.6,
   },
   addBtnText: {
     color: "#FFFFFF",
@@ -595,6 +719,30 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: "#586361",
     marginTop: 4,
+  },
+  spotActions: {
+    alignItems: "flex-end",
+    gap: 8,
+    marginLeft: 10,
+  },
+  visitedBtn: {
+    backgroundColor: "#E6F2EE",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 6,
+    minWidth: 125,
+    alignItems: "center",
+  },
+  visitedBtnActive: {
+    backgroundColor: "#246A59",
+  },
+  visitedText: {
+    color: "#246A59",
+    fontWeight: "700",
+    fontSize: 11,
+  },
+  visitedTextActive: {
+    color: "#FFFFFF",
   },
   deleteBtn: {
     backgroundColor: "#FEE2E2",
