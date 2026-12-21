@@ -30,14 +30,31 @@ export default function PushPanel() {
     return () => { active = false; };
   }, [attempt]);
 
-  useEffect(() => {
-    const sub = Notifications.addNotificationReceivedListener(({ request }) => {
-      const trigger = request.trigger;
-      if (!trigger || !("type" in trigger) || trigger.type !== "push") return;
-      setLast([request.content.title, request.content.body].filter(Boolean).join("\n") || "Pesan diterima");
-    });
-    return () => sub.remove();
-  }, []);
+ 
+useEffect(() => {
+  const sub = Notifications.addNotificationReceivedListener(
+    ({ request }) => {
+      const content = request.content;
+
+      // Ambil payload dari notifikasi.
+      const payload = content.data;
+
+      console.log("NOTIFIKASI DITERIMA:", content);
+      console.log("PAYLOAD NOTIFIKASI:", payload);
+
+      // Tampilkan informasi notifikasi dan payload.
+      setLast(
+        [
+          `Judul: ${content.title || "-"}`,
+          `Pesan: ${content.body || "-"}`,
+          `Payload: ${JSON.stringify(payload, null, 2)}`,
+        ].join("\n")
+      );
+    }
+  );
+
+  return () => sub.remove();
+}, []);
 
   async function copy() {
     try {

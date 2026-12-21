@@ -1,3 +1,4 @@
+import * as Notifications from "expo-notifications";
 import {
   DarkTheme,
   DefaultTheme,
@@ -6,10 +7,14 @@ import {
   useRouter,
   useSegments,
 } from "expo-router";
-import * as Notifications from "expo-notifications";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useRef } from "react";
-import { ActivityIndicator, useColorScheme, View } from "react-native";
+import {
+  ActivityIndicator,
+  useColorScheme,
+  View,
+} from "react-native";
+
 import { AnimatedSplashOverlay } from "@/components/animated-icon";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { registerPush } from "@/services/notificationService";
@@ -34,104 +39,204 @@ function RootLayoutNav() {
   const { user, isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+
+  // Membaca respons notifikasi terakhir.
+  const lastNotificationResponse =
+    Notifications.useLastNotificationResponse();
+
+  // Mencegah notifikasi diproses berulang.
   const handledNotificationIds = useRef<Set<string>>(new Set());
 
+  // Mencegah pendaftaran token berulang.
+  const tokenRegistrationStarted = useRef(false);
+
+  // Mendaftarkan Expo Push Token.
   useEffect(() => {
-  async function generatePushToken() {
-    try {
-      console.log("Memulai generate Expo Push Token...");
+    if (tokenRegistrationStarted.current) return;
 
-      const token = await registerPush();
+    tokenRegistrationStarted.current = true;
 
-      if (token) {
-        console.log("EXPO PUSH TOKEN:", token);
-      } else {
-        console.log("Izin notifikasi belum diberikan.");
+    async function generatePushToken() {
+      try {
+        console.log("Memulai pendaftaran Push Token...");
+
+        const token = await registerPush();
+
+        if (token) {
+          console.log("EXPO PUSH TOKEN:", token);
+        } else {
+          console.log("Izin notifikasi belum diberikan.");
+        }
+      } catch (error) {
+        console.error("Gagal mendapatkan Push Token:", error);
       }
-    } catch (error) {
-      console.error("Gagal mendapatkan Push Token:", error);
     }
-  }
 
-  generatePushToken();
-}, []);
+    void generatePushToken();
+  }, []);
 
+  // Mengatur navigasi berdasarkan status login.
   useEffect(() => {
-    // Tunggu sampai pengecekan sesi di SecureStore selesai
     if (isLoading) return;
 
-    SplashScreen.hideAsync();
+    void SplashScreen.hideAsync();
 
     const inAuthGroup = segments[0] === "(auth)";
 
     if (!user && !inAuthGroup) {
-      // Belum login tapi mencoba akses halaman utama -> lempar ke login
       router.replace("/(auth)/login");
     } else if (user && inAuthGroup) {
-      // Sudah login tapi berada di halaman login/register -> arahkan ke home
       router.replace("/");
     }
-  }, [user, isLoading, segments]);
+  }, [user, isLoading, segments, router]);
 
-  // Menangani klik notifikasi, termasuk saat aplikasi dibuka dari kondisi tertutup.
+  // Mencatat notifikasi yang diterima saat aplikasi terbuka.
   useEffect(() => {
-    if (isLoading || !user) return;
+    const subscription =
+Notifications.addNotificationResponseReceivedListener(
+  (response) => {
+    console.log("NOTIFIKASI DIKETUK BERHASIL!");
+    console.log(
+      JSON.stringify(
+        response.notification.request.content,
+        null,
+        2
+      )
+    );
+  }
+);
+    return () => {
+      subscription.remove();
+    };
+  }, []);
 
-    const openCafeFromNotification = async (
-      response: Notifications.NotificationResponse
-    ) => {
-      const notificationId = response.notification.request.identifier;
+  // Menangani ketika pengguna mengetuk notifikasi.
+  useEffect(() => {
+    if (isLoading || !user || !lastNotificationResponse) {
+      return;
+    }
 
-      if (handledNotificationIds.current.has(notificationId)) return;
+    // Simpan user dan respons yang sudah dipastikan tersedia.
+    const activeUser = user;
+    const responseToHandle = lastNotificationResponse;
 
-      const data = response.notification.request.content.data as {
-        source?: string;
-        type?: string;
-        userId?: string;
-        cafeId?: number | string;
-      };
+    console.log("Respons notifikasi tersedia.");
 
-      if (
-        data.source !== "nongkrongyuk_spot_reminder" ||
-        (data.type !== "visit" && data.type !== "review")
-      ) {
+    // Pastikan respons berasal dari ketukan notifikasi biasa.
+    if (
+      responseToHandle.actionIdentifier !==
+      Notifications.DEFAULT_ACTION_IDENTIFIER
+    ) {
+      console.log("Action notifikasi bukan default.");
+      return;
+    }
+
+    async function handleNotificationTap() {
+      const notificationId =
+        responseToHandle.notification.request.identifier;
+
+      console.log("=== NOTIFIKASI DIKETUK ===");
+      console.log("Notification ID:", notificationId);
+
+      if (handledNotificationIds.current.has(notificationId)) {
+        console.log("Notifikasi sudah pernah diproses.");
         return;
       }
 
-      const cafeId = Number(data.cafeId);
+      const data =
+        responseToHandle.notification.request.content.data as {
+          source?: string;
+          type?: string;
+          userId?: string;
+          user_id?: string;
+          cafeId?: number | string;
+          cafe_id?: number | string;
+        };
 
-      if (!Number.isFinite(cafeId) || cafeId <= 0) return;
+      console.log(
+        "Payload:",
+        JSON.stringify(data, null, 2)
+      );
 
-      // Pengingat hanya boleh membuka kafe milik sesi pengguna yang sedang aktif.
-      if (data.userId && data.userId !== user.id) return;
+      console.log("Source:", data.source);
+      console.log("Type:", data.type);
+      console.log("Cafe ID:", data.cafeId ?? data.cafe_id);
+      console.log("User login:", activeUser.id);
 
+      // Validasi sumber notifikasi.
+      const allowedSources = [
+        "nongkrongyuk_spot_reminder",
+        "nongkrongyuk_push",
+      ];
+
+      if (
+        !data.source ||
+        !allowedSources.includes(data.source)
+      ) {
+        console.log("Sumber notifikasi tidak dikenali.");
+        return;
+      }
+
+      // Validasi jenis notifikasi.
+      const allowedTypes = [
+        "visit",
+        "review",
+        "new_review",
+        "cafe",
+      ];
+
+      if (!data.type || !allowedTypes.includes(data.type)) {
+        console.log("Jenis notifikasi tidak dikenali.");
+        return;
+      }
+
+      // Validasi pengguna jika user ID disertakan.
+      const targetUserId = data.userId ?? data.user_id;
+
+      if (targetUserId && targetUserId !== activeUser.id) {
+        console.log("Notifikasi bukan milik pengguna aktif.");
+        return;
+      }
+
+      // Membaca ID kafe.
+      const cafeId = Number(data.cafeId ?? data.cafe_id);
+
+      if (!Number.isSafeInteger(cafeId) || cafeId <= 0) {
+        console.log("Cafe ID tidak valid:", cafeId);
+        return;
+      }
+
+      // Tandai notifikasi sudah diproses.
       handledNotificationIds.current.add(notificationId);
 
-      router.push({
-        pathname: "/detail",
-        params: {
-          id: String(cafeId),
-          reminderType: data.type,
-        },
-      });
+      try {
+        console.log("Membuka detail cafe:", cafeId);
 
-      await Notifications.clearLastNotificationResponseAsync();
-    };
+        router.push({
+          pathname: "/detail",
+          params: {
+            id: String(cafeId),
+            reminderType: data.type,
+          },
+        });
 
-    const subscription =
-      Notifications.addNotificationResponseReceivedListener((response) => {
-        void openCafeFromNotification(response);
-      });
+        await Notifications.clearLastNotificationResponseAsync();
 
-    // Dipanggil jika aplikasi baru dibuka setelah pengguna mengetuk notifikasi.
-    void Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (response) {
-        void openCafeFromNotification(response);
+        console.log(
+          "Navigasi ke detail cafe berhasil dijalankan."
+        );
+      } catch (error) {
+        handledNotificationIds.current.delete(notificationId);
+
+        console.error(
+          "Gagal membuka halaman detail:",
+          error
+        );
       }
-    });
+    }
 
-    return () => subscription.remove();
-  }, [user, isLoading, router]);
+    void handleNotificationTap();
+  }, [lastNotificationResponse, user, isLoading, router]);
 
   if (isLoading) {
     return (
@@ -143,13 +248,18 @@ function RootLayoutNav() {
           backgroundColor: "#F4F7F6",
         }}
       >
-        <ActivityIndicator size="large" color="#246A59" />
+        <ActivityIndicator
+          size="large"
+          color="#246A59"
+        />
       </View>
     );
   }
 
   return (
-    <ThemeProvider value={colorScheme === "dark" ? DarkTheme : DefaultTheme}>
+    <ThemeProvider
+      value={colorScheme === "dark" ? DarkTheme : DefaultTheme}
+    >
       <AnimatedSplashOverlay />
 
       <Stack
@@ -163,22 +273,24 @@ function RootLayoutNav() {
           },
         }}
       >
-        <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="(auth)/login"
+          options={{ headerShown: false }}
+        />
 
-        <Stack.Screen name="(auth)/register" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="(auth)/register"
+          options={{ headerShown: false }}
+        />
 
         <Stack.Screen
           name="index"
-          options={{
-            headerShown: false,
-          }}
+          options={{ headerShown: false }}
         />
 
         <Stack.Screen
           name="explore"
-          options={{
-            headerShown: false,
-          }}
+          options={{ headerShown: false }}
         />
 
         <Stack.Screen
@@ -201,9 +313,7 @@ function RootLayoutNav() {
 
         <Stack.Screen
           name="my-spots"
-          options={{
-            headerShown: false,
-          }}
+          options={{ headerShown: false }}
         />
       </Stack>
     </ThemeProvider>
