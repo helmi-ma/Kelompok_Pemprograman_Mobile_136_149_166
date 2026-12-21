@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
@@ -15,6 +14,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "@/lib/supabase";
+import { cancelReviewReminder } from "@/services/spotReminders";
 import { uploadReviewPhoto } from "@/lib/reviewPhotos";
 
 type ReviewPhoto = {
@@ -256,6 +256,15 @@ export default function DetailScreen() {
         .single();
 
       if (reviewError) throw reviewError;
+
+      try {
+        await cancelReviewReminder(user.id, cafeId);
+      } catch (notificationError) {
+        console.log(
+          "Gagal membatalkan pengingat ulasan:",
+          notificationError
+        );
+      }
 
       // 2. Upload foto jika pengguna memilih atau mengambil foto
       let photoUploadFailed = false;
