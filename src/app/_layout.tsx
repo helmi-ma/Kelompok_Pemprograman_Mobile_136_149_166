@@ -8,7 +8,7 @@ import {
 } from "expo-router";
 import * as Notifications from "expo-notifications";
 import * as SplashScreen from "expo-splash-screen";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { ActivityIndicator, useColorScheme, View } from "react-native";
 import { AnimatedSplashOverlay } from "@/components/animated-icon";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
@@ -33,6 +33,7 @@ function RootLayoutNav() {
   const { user, isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const handledNotificationIds = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     // Tunggu sampai pengecekan sesi di SecureStore selesai
@@ -50,6 +51,66 @@ function RootLayoutNav() {
       router.replace("/");
     }
   }, [user, isLoading, segments]);
+
+  // Menangani klik notifikasi, termasuk saat aplikasi dibuka dari kondisi tertutup.
+  useEffect(() => {
+    if (isLoading || !user) return;
+
+    const openCafeFromNotification = async (
+      response: Notifications.NotificationResponse
+    ) => {
+      const notificationId = response.notification.request.identifier;
+
+      if (handledNotificationIds.current.has(notificationId)) return;
+
+      const data = response.notification.request.content.data as {
+        source?: string;
+        type?: string;
+        userId?: string;
+        cafeId?: number | string;
+      };
+
+      if (
+        data.source !== "nongkrongyuk_spot_reminder" ||
+        (data.type !== "visit" && data.type !== "review")
+      ) {
+        return;
+      }
+
+      const cafeId = Number(data.cafeId);
+
+      if (!Number.isFinite(cafeId) || cafeId <= 0) return;
+
+      // Pengingat hanya boleh membuka kafe milik sesi pengguna yang sedang aktif.
+      if (data.userId && data.userId !== user.id) return;
+
+      handledNotificationIds.current.add(notificationId);
+
+      router.push({
+        pathname: "/detail",
+        params: {
+          id: String(cafeId),
+          reminderType: data.type,
+        },
+      });
+
+      await Notifications.clearLastNotificationResponseAsync();
+    };
+
+    const subscription =
+      Notifications.addNotificationResponseReceivedListener((response) => {
+        void openCafeFromNotification(response);
+      });
+
+    // Dipanggil jika aplikasi baru dibuka setelah pengguna mengetuk notifikasi.
+    void Notifications.getLastNotificationResponseAsync().then((response) => {
+      if (response) {
+        void openCafeFromNotification(response);
+      }
+    });
+
+    return () => subscription.remove();
+  }, [user, isLoading, router]);
 
   if (isLoading) {
     return (

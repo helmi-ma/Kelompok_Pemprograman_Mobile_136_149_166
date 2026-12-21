@@ -14,7 +14,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "@/lib/supabase";
-import { cancelReviewReminder } from "@/services/spotReminders";
+import { cancelReviewReminder, scheduleVisitReminder } from "@/services/spotReminders";
 import { uploadReviewPhoto } from "@/lib/reviewPhotos";
 
 type ReviewPhoto = {
@@ -44,6 +44,15 @@ export default function DetailScreen() {
 
   // Data foto yang sudah tersimpan
   const [reviewPhotos, setReviewPhotos] = useState<ReviewPhoto[]>([]);
+  const [loadedCafe, setLoadedCafe] = useState<{
+    nama: string;
+    kategori: string;
+    rating: number | null;
+    harga: string | null;
+    jam_buka: string | null;
+    lokasi: string | null;
+    gambar: string | null;
+  } | null>(null);
 
   const {
     id,
@@ -68,6 +77,58 @@ export default function DetailScreen() {
   }>();
 
   const cafeId = Number(id);
+
+  // Jika dibuka dari notifikasi, parameter yang tersedia hanya ID kafe.
+  // Ambil detail lengkap dari tabel cafes agar halaman tetap terisi.
+  useEffect(() => {
+    const hasCafeDetails =
+      Boolean(nama) &&
+      Boolean(kategori) &&
+      Boolean(harga) &&
+      Boolean(lokasi);
+
+    if (!Number.isFinite(cafeId) || cafeId <= 0 || hasCafeDetails) return;
+
+    let isActive = true;
+
+    const fetchCafeDetails = async () => {
+      try {
+        const { data, error } = await supabase
+          .from("cafes")
+          .select("id, nama, kategori, rating, harga, jam_buka, lokasi, gambar")
+          .eq("id", cafeId)
+          .single();
+
+        if (error) throw error;
+
+        if (isActive && data) {
+          setLoadedCafe(data);
+        }
+      } catch (error: any) {
+        console.error("Gagal memuat detail kafe dari notifikasi:", error.message);
+        if (isActive) {
+          Alert.alert(
+            "Kafe Tidak Ditemukan",
+            "Informasi kafe tidak dapat dimuat. Silakan coba buka dari daftar kafe."
+          );
+        }
+      }
+    };
+
+    void fetchCafeDetails();
+
+    return () => {
+      isActive = false;
+    };
+  }, [cafeId, nama, kategori, harga, lokasi]);
+
+  const displayNama = nama || loadedCafe?.nama || "";
+  const displayKategori = kategori || loadedCafe?.kategori || "";
+  const displayRating = rating || String(loadedCafe?.rating ?? "");
+  const displayHarga = harga || loadedCafe?.harga || "-";
+  const displayJamBuka = jamBuka || loadedCafe?.jam_buka || "-";
+  const displayLokasi = lokasi || loadedCafe?.lokasi || "-";
+  const displayGambar = gambar || loadedCafe?.gambar || "";
 
   // Menerima foto dari kamera Rudi
   useEffect(() => {
@@ -154,13 +215,13 @@ export default function DetailScreen() {
       pathname: "/camera",
       params: {
         id: String(id ?? ""),
-        nama: String(nama ?? ""),
-        kategori: String(kategori ?? ""),
-        rating: String(rating ?? ""),
-        harga: String(harga ?? ""),
-        jamBuka: String(jamBuka ?? ""),
-        lokasi: String(lokasi ?? ""),
-        gambar: String(gambar ?? ""),
+        nama: String(displayNama ?? ""),
+        kategori: String(displayKategori ?? ""),
+        rating: String(displayRating ?? ""),
+        harga: String(displayHarga ?? ""),
+        jamBuka: String(displayJamBuka ?? ""),
+        lokasi: String(displayLokasi ?? ""),
+        gambar: String(displayGambar ?? ""),
       },
     });
   };
@@ -339,19 +400,26 @@ export default function DetailScreen() {
 
       const { error } = await supabase.from("spots").insert([
         {
-          name: nama,
-          category: kategori,
-          location: lokasi,
-          rating: Math.round(Number(rating)) || 5,
+          cafe_id: cafeId,
+          name: displayNama,
+          category: displayKategori,
+          location: displayLokasi,
+          rating: Math.round(Number(displayRating)) || 5,
           user_id: user.id,
         },
       ]);
 
       if (error) throw error;
 
+      try {
+        await scheduleVisitReminder(user.id, cafeId, displayNama);
+      } catch (notificationError) {
+        console.log("Gagal menjadwalkan pengingat kunjungan:", notificationError);
+      }
+
       Alert.alert(
         "Tersimpan!",
-        `${nama} berhasil ditambahkan ke Catatan Nongkrongku.`
+        `${displayNama} berhasil ditambahkan ke Catatan Nongkrongku.`
       );
     } catch (error: any) {
       Alert.alert("Gagal Menyimpan", error.message);
@@ -369,37 +437,37 @@ export default function DetailScreen() {
       }}
     >
       {/* Gambar utama cafe */}
-      {gambar ? (
+      {displayGambar ? (
         <Image
-          source={{ uri: String(gambar) }}
+          source={{ uri: String(displayGambar) }}
           style={styles.image}
           resizeMode="cover"
         />
       ) : null}
 
       <View style={styles.content}>
-        <Text style={styles.category}>{kategori}</Text>
+        <Text style={styles.category}>{displayKategori}</Text>
 
-        <Text style={styles.title}>{nama}</Text>
+        <Text style={styles.title}>{displayNama}</Text>
 
         <Text style={styles.rating}>
-          ⭐ Rating Cafe: {rating}
+          ⭐ Rating Cafe: {displayRating}
         </Text>
 
         {/* Informasi cafe */}
         <View style={styles.infoCard}>
           <Text style={styles.label}>Harga</Text>
-          <Text style={styles.value}>{harga}</Text>
+          <Text style={styles.value}>{displayHarga}</Text>
         </View>
 
         <View style={styles.infoCard}>
           <Text style={styles.label}>Jam Buka</Text>
-          <Text style={styles.value}>{jamBuka}</Text>
+          <Text style={styles.value}>{displayJamBuka}</Text>
         </View>
 
         <View style={styles.infoCard}>
           <Text style={styles.label}>Lokasi</Text>
-          <Text style={styles.value}>{lokasi}</Text>
+          <Text style={styles.value}>{displayLokasi}</Text>
         </View>
 
         <Text style={styles.idText}>ID Tempat: {id}</Text>
