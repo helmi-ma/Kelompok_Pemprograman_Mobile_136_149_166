@@ -1,3 +1,5 @@
+import { Stack } from "expo-router";
+import PushPanel from "@/components/PushPanel";
 import React, { useState } from "react";
 import {
   View,
@@ -68,6 +70,7 @@ async function scheduleLocalNotification(
 }
 
 export default function LocalNotificationScreen() {
+  const [showPush, setShowPush] = useState(false);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [spotId, setSpotId] = useState<string | null>(null);
   const [dailyId, setDailyId] = useState<string | null>(null);
@@ -184,11 +187,27 @@ export default function LocalNotificationScreen() {
 
   return (
     <ScrollView style={styles.container}>
+      <Stack.Screen options={{ title: "Notifikasi", headerBackTitle: "Beranda" }} />
       <View style={styles.header}>
         <Text style={styles.title}>Notifikasi Nongkrongyuk</Text>
         <Text style={styles.subtitle}>
           Atur pengingat dan jangan lewatkan pengalaman nongkrongmu!
         </Text>
+      </View>
+
+      <View style={styles.card}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showPush }}
+          onPress={() => setShowPush(open => !open)}
+          style={{ flexDirection: "row", alignItems: "center", minHeight: 44 }}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cardTitle}>Notifikasi Push</Text>
+            <Text style={[styles.description, { marginBottom: 0 }]}>Lihat dan salin Expo Push Token</Text>
+          </View>
+          <Text style={styles.cardTitle}>{showPush ? "▴" : "▾"}</Text>
+        </TouchableOpacity>
+        {showPush && <PushPanel />}
       </View>
 
       <View style={styles.card}>

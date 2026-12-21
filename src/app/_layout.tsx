@@ -12,6 +12,7 @@ import { useEffect, useRef } from "react";
 import { ActivityIndicator, useColorScheme, View } from "react-native";
 import { AnimatedSplashOverlay } from "@/components/animated-icon";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { registerPush } from "@/services/notificationService";
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -34,6 +35,26 @@ function RootLayoutNav() {
   const segments = useSegments();
   const router = useRouter();
   const handledNotificationIds = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+  async function generatePushToken() {
+    try {
+      console.log("Memulai generate Expo Push Token...");
+
+      const token = await registerPush();
+
+      if (token) {
+        console.log("EXPO PUSH TOKEN:", token);
+      } else {
+        console.log("Izin notifikasi belum diberikan.");
+      }
+    } catch (error) {
+      console.error("Gagal mendapatkan Push Token:", error);
+    }
+  }
+
+  generatePushToken();
+}, []);
 
   useEffect(() => {
     // Tunggu sampai pengecekan sesi di SecureStore selesai
