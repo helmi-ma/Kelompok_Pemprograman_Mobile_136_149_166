@@ -188,7 +188,12 @@ export default function DetailScreen() {
         };
       });
 
-      setReviewPhotos(formattedPhotos);
+      const linked = new Set((photos || []).map(p=>p.review_id));
+      const textOnly:ReviewPhoto[]=reviews.filter(r=>!linked.has(r.id)).map(r=>({
+        id:"text-"+r.id, photo_url:"", reviewer_name:r.reviewer_name||"Pengguna",
+        rating:r.rating||0,comment:r.comment||"",created_at:""
+      }));
+      setReviewPhotos([...textOnly,...formattedPhotos]);
     } catch (error: any) {
       console.log("Gagal mengambil foto:", error.message);
     } finally {
@@ -592,7 +597,7 @@ export default function DetailScreen() {
           <View style={styles.sectionDivider} />
 
           <Text style={styles.sectionTitle}>
-            Foto Review Pengunjung
+            Ulasan Pengunjung
           </Text>
 
           {loadingPhotos ? (
@@ -602,16 +607,16 @@ export default function DetailScreen() {
             />
           ) : reviewPhotos.length === 0 ? (
             <Text style={styles.emptyReviews}>
-              Belum ada foto review untuk cafe ini.
+              Belum ada ulasan untuk cafe ini.
             </Text>
           ) : (
             reviewPhotos.map((photo) => (
               <View key={photo.id} style={styles.savedReview}>
-                <Image
+                {!!photo.photo_url && <Image
                   source={{ uri: photo.photo_url }}
                   style={styles.savedPhoto}
                   resizeMode="cover"
-                />
+                />}
 
                 <Text style={styles.savedUploader}>
                   Diunggah oleh: {photo.reviewer_name}
@@ -625,9 +630,9 @@ export default function DetailScreen() {
                   {photo.comment}
                 </Text>
 
-                <Text style={styles.photoDate}>
+                {!!photo.created_at && <Text style={styles.photoDate}>
                   {new Date(photo.created_at).toLocaleDateString("id-ID")}
-                </Text>
+                </Text>}
               </View>
             ))
           )}
