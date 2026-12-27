@@ -1,3 +1,4 @@
+
 import * as Notifications from "expo-notifications";
 import {
   DarkTheme,
@@ -11,12 +12,14 @@ import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useRef } from "react";
 import {
   ActivityIndicator,
+  Platform,
   useColorScheme,
   View,
 } from "react-native";
 
 import { AnimatedSplashOverlay } from "@/components/animated-icon";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { supabase } from "@/lib/supabase";
 import { registerPush } from "@/services/notificationService";
 
 Notifications.setNotificationHandler({
@@ -40,40 +43,55 @@ function RootLayoutNav() {
   const segments = useSegments();
   const router = useRouter();
 
-  // Membaca respons notifikasi terakhir.
   const lastNotificationResponse =
     Notifications.useLastNotificationResponse();
 
-  // Mencegah notifikasi diproses berulang.
   const handledNotificationIds = useRef<Set<string>>(new Set());
 
-  // Mencegah pendaftaran token berulang.
-  const tokenRegistrationStarted = useRef(false);
-
-  // Mendaftarkan Expo Push Token.
+  // Mendaftarkan Expo Push Token setelah pengguna login.
   useEffect(() => {
-    if (tokenRegistrationStarted.current) return;
+    if (isLoading || !user) return;
 
-    tokenRegistrationStarted.current = true;
+    let active = true;
 
-    async function generatePushToken() {
+    async function registerAndSaveToken() {
       try {
         console.log("Memulai pendaftaran Push Token...");
 
         const token = await registerPush();
 
-        if (token) {
-          console.log("EXPO PUSH TOKEN:", token);
-        } else {
-          console.log("Izin notifikasi belum diberikan.");
+        if (!active || !token) {
+          console.log("Push Token tidak tersedia.");
+          return;
         }
+
+        // Web tidak didaftarkan karena tabel hanya menerima iOS dan Android.
+        if (Platform.OS !== "ios" && Platform.OS !== "android") {
+          return;
+        }
+
+        const { error } = await supabase.rpc(
+          "ny_register_push_token",
+          {
+            p_expo_push_token: token,
+            p_platform: Platform.OS,
+          }
+        );
+
+        if (error) throw error;
+
+        console.log("Push Token berhasil disimpan ke Supabase.");
       } catch (error) {
-        console.error("Gagal mendapatkan Push Token:", error);
+        console.error("Gagal menyimpan Push Token:", error);
       }
     }
 
-    void generatePushToken();
-  }, []);
+    void registerAndSaveToken();
+
+    return () => {
+      active = false;
+    };
+  }, [user?.id, isLoading]);
 
   // Mengatur navigasi berdasarkan status login.
   useEffect(() => {
@@ -93,18 +111,19 @@ function RootLayoutNav() {
   // Mencatat notifikasi yang diterima saat aplikasi terbuka.
   useEffect(() => {
     const subscription =
-Notifications.addNotificationResponseReceivedListener(
-  (response) => {
-    console.log("NOTIFIKASI DIKETUK BERHASIL!");
-    console.log(
-      JSON.stringify(
-        response.notification.request.content,
-        null,
-        2
-      )
-    );
-  }
-);
+      Notifications.addNotificationResponseReceivedListener(
+        (response) => {
+          console.log("NOTIFIKASI DIKETUK BERHASIL!");
+          console.log(
+            JSON.stringify(
+              response.notification.request.content,
+              null,
+              2
+            )
+          );
+        }
+      );
+
     return () => {
       subscription.remove();
     };
@@ -116,13 +135,11 @@ Notifications.addNotificationResponseReceivedListener(
       return;
     }
 
-    // Simpan user dan respons yang sudah dipastikan tersedia.
     const activeUser = user;
     const responseToHandle = lastNotificationResponse;
 
     console.log("Respons notifikasi tersedia.");
 
-    // Pastikan respons berasal dari ketukan notifikasi biasa.
     if (
       responseToHandle.actionIdentifier !==
       Notifications.DEFAULT_ACTION_IDENTIFIER
@@ -153,11 +170,7 @@ Notifications.addNotificationResponseReceivedListener(
           cafe_id?: number | string;
         };
 
-      console.log(
-        "Payload:",
-        JSON.stringify(data, null, 2)
-      );
-
+      console.log("Payload:", JSON.stringify(data, null, 2));
       console.log("Source:", data.source);
       console.log("Type:", data.type);
       console.log("Cafe ID:", data.cafeId ?? data.cafe_id);
@@ -183,6 +196,7 @@ Notifications.addNotificationResponseReceivedListener(
         "review",
         "new_review",
         "cafe",
+        "broadcast",
       ];
 
       if (!data.type || !allowedTypes.includes(data.type)) {
@@ -198,7 +212,24 @@ Notifications.addNotificationResponseReceivedListener(
         return;
       }
 
-      // Membaca ID kafe.
+      // Broadcast membuka halaman utama.
+      if (data.type === "broadcast") {
+        handledNotificationIds.current.add(notificationId);
+
+        try {
+          router.push("/");
+          await Notifications.clearLastNotificationResponseAsync();
+
+          console.log("Beranda dibuka dari notifikasi broadcast.");
+        } catch (error) {
+          handledNotificationIds.current.delete(notificationId);
+          console.error("Gagal membuka beranda:", error);
+        }
+
+        return;
+      }
+
+      // Notifikasi selain broadcast membutuhkan ID kafe.
       const cafeId = Number(data.cafeId ?? data.cafe_id);
 
       if (!Number.isSafeInteger(cafeId) || cafeId <= 0) {
@@ -206,7 +237,6 @@ Notifications.addNotificationResponseReceivedListener(
         return;
       }
 
-      // Tandai notifikasi sudah diproses.
       handledNotificationIds.current.add(notificationId);
 
       try {
@@ -222,9 +252,7 @@ Notifications.addNotificationResponseReceivedListener(
 
         await Notifications.clearLastNotificationResponseAsync();
 
-        console.log(
-          "Navigasi ke detail cafe berhasil dijalankan."
-        );
+        console.log("Navigasi ke detail cafe berhasil dijalankan.");
       } catch (error) {
         handledNotificationIds.current.delete(notificationId);
 
@@ -248,10 +276,7 @@ Notifications.addNotificationResponseReceivedListener(
           backgroundColor: "#F4F7F6",
         }}
       >
-        <ActivityIndicator
-          size="large"
-          color="#246A59"
-        />
+        <ActivityIndicator size="large" color="#246A59" />
       </View>
     );
   }
@@ -283,7 +308,11 @@ Notifications.addNotificationResponseReceivedListener(
           options={{ headerShown: false }}
         />
 
-        <Stack.Screen name="admin" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="admin"
+          options={{ headerShown: false }}
+        />
+
         <Stack.Screen
           name="index"
           options={{ headerShown: false }}

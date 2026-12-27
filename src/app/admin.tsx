@@ -17,6 +17,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuth } from "@/context/AuthContext";
 import { supabase } from "@/lib/supabase";
+import CafePromotion from "@/components/CafePromotion";
 
 const bucket = "ny-cafe-photos";
 const limit = 5 * 1024 * 1024;
@@ -436,6 +437,7 @@ function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [summaryError, warn] = useState("");
   const [version, bump] = useState(0);
+  const [promotionCafe, setPromotionCafe] = useState<string>();
   const reload = () => {
     refresh((x) => x + 1);
     bump((x) => x + 1);
@@ -1019,6 +1021,11 @@ function Dashboard() {
                             disabled={busy}
                             press={() => remove(r)}
                           />
+                          <Button
+                            title="Promosi"
+                            disabled={busy}
+                            press={() => setPromotionCafe(r.nama || "Tempat")}
+                          />
                         </View>
                       </>
                     ) : (
@@ -1079,6 +1086,11 @@ function Dashboard() {
           </>
         )}
       </ScrollView>
+      <CafePromotion
+        cafeName={promotionCafe ?? ""}
+        visible={Boolean(promotionCafe)}
+        onClose={() => setPromotionCafe(undefined)}
+      />
     </SafeAreaView>
   );
 }
