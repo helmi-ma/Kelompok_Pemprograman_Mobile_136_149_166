@@ -534,20 +534,6 @@ function HomeScreen() {
               <Text style={styles.dropdownIcon}>★</Text>
               <Text style={styles.dropdownText}>Favorit</Text>
             </TouchableOpacity>
-
-            <View style={styles.dropdownDivider} />
-
-            <TouchableOpacity
-              style={styles.dropdownItem}
-              activeOpacity={0.7}
-              onPress={() => {
-                setMenuVisible(false);
-                router.push("/local");
-              }}
-            >
-              <Text style={styles.dropdownIcon}>🔔</Text>
-              <Text style={styles.dropdownText}>Notifikasi</Text>
-            </TouchableOpacity>
           </View>
         )}
       </View>

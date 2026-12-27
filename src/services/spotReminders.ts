@@ -1,6 +1,7 @@
 import * as Notifications from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
 import { getNotificationPreference } from "@/services/notificationPreferences";
+import { Platform } from "react-native";
 
 type ReminderType = "visit" | "review";
 
@@ -34,10 +35,36 @@ async function saveReminderStore(store: ReminderStore) {
 
 async function notificationsAreEnabled() {
   const preference = await getNotificationPreference();
-  if (preference !== true) return false;
 
-  const { status } = await Notifications.getPermissionsAsync();
-  return status === "granted";
+  if (preference === false) return false;
+
+  if (Platform.OS === "android") {
+    await Notifications.setNotificationChannelAsync("default", {
+      name: "Notifikasi Nongkrongyuk",
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 250, 250, 250],
+      sound: "default",
+    });
+  }
+
+  const { status: existingStatus } =
+    await Notifications.getPermissionsAsync();
+
+  let finalStatus = existingStatus;
+
+  if (existingStatus !== "granted") {
+    const { status } = await Notifications.requestPermissionsAsync();
+    finalStatus = status;
+  }
+
+  const enabled = finalStatus === "granted";
+
+  await SecureStore.setItemAsync(
+    "notification_enabled",
+    String(enabled)
+  );
+
+  return enabled;
 }
 
 async function cancelReminder(
@@ -153,6 +180,7 @@ export async function cancelCafeReminders(
   await Promise.all([
     cancelVisitReminder(userId, cafeId),
     cancelReviewReminder(userId, cafeId),
+    cancelCustomVisit(userId, cafeId),
   ]);
 }
 
@@ -171,5 +199,135 @@ export async function cancelAllSpotReminders() {
       )
   );
 
-  await SecureStore.deleteItemAsync(REMINDER_STORE_KEY);
+  await Promise.all([
+    SecureStore.deleteItemAsync(REMINDER_STORE_KEY),
+    SecureStore.deleteItemAsync(CUSTOM_VISIT_STORE_KEY),
+  ]);
+}
+
+
+type CustomVisitSchedule = {
+  notificationId: string;
+  scheduledAt: string;
+};
+
+type CustomVisitStore = Record<string, CustomVisitSchedule>;
+
+const CUSTOM_VISIT_STORE_KEY = "nongkrongyuk_custom_visit_schedules";
+
+function getCustomVisitKey(userId: string, cafeId: number) {
+  return `${userId}:${cafeId}`;
+}
+
+async function readCustomVisitStore(): Promise<CustomVisitStore> {
+  try {
+    const raw = await SecureStore.getItemAsync(CUSTOM_VISIT_STORE_KEY);
+    return raw ? (JSON.parse(raw) as CustomVisitStore) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveCustomVisitStore(store: CustomVisitStore) {
+  await SecureStore.setItemAsync(
+    CUSTOM_VISIT_STORE_KEY,
+    JSON.stringify(store)
+  );
+}
+
+// Membuat atau mengganti jadwal kunjungan khusus.
+export async function scheduleCustomVisit(
+  userId: string,
+  cafeId: number,
+  cafeName: string,
+  scheduledAt: Date
+) {
+  if (!userId || !Number.isSafeInteger(cafeId) || cafeId <= 0) {
+    throw new Error("Data pengguna atau kafe tidak valid.");
+  }
+
+  if (!(scheduledAt instanceof Date) || Number.isNaN(scheduledAt.getTime())) {
+    throw new Error("Tanggal dan waktu tidak valid.");
+  }
+
+  if (scheduledAt.getTime() <= Date.now()) {
+    throw new Error("Pilih tanggal dan waktu di masa depan.");
+  }
+
+  if (!(await notificationsAreEnabled())) {
+    throw new Error("Izin notifikasi belum aktif.");
+  }
+
+  const store = await readCustomVisitStore();
+  const key = getCustomVisitKey(userId, cafeId);
+
+  // Batalkan jadwal khusus sebelumnya jika ada.
+  const previousSchedule = store[key];
+
+  if (previousSchedule?.notificationId) {
+    await Notifications.cancelScheduledNotificationAsync(
+      previousSchedule.notificationId
+    );
+  }
+
+  const notificationId = await Notifications.scheduleNotificationAsync({
+    content: {
+      title: "Waktunya Nongkrong! ☕",
+      body: `Jadwal kunjunganmu ke ${cafeName} sudah tiba. Selamat menikmati!`,
+      sound: "default",
+      data: {
+        source: "nongkrongyuk_spot_reminder",
+        type: "visit",
+        scheduleType: "custom",
+        userId,
+        cafeId,
+      },
+    },
+    trigger: {
+      type: Notifications.SchedulableTriggerInputTypes.DATE,
+      date: scheduledAt,
+    },
+  });
+
+  store[key] = {
+    notificationId,
+    scheduledAt: scheduledAt.toISOString(),
+  };
+
+  await saveCustomVisitStore(store);
+
+  return notificationId;
+}
+
+// Mengambil jadwal khusus suatu kafe.
+export async function getCustomVisitSchedule(
+  userId: string,
+  cafeId: number
+): Promise<string | null> {
+  const store = await readCustomVisitStore();
+  const key = getCustomVisitKey(userId, cafeId);
+  const schedule = store[key];
+
+  if (!schedule) return null;
+
+  return schedule.scheduledAt;
+}
+
+// Membatalkan jadwal khusus suatu kafe.
+export async function cancelCustomVisit(
+  userId: string,
+  cafeId: number
+) {
+  const store = await readCustomVisitStore();
+  const key = getCustomVisitKey(userId, cafeId);
+  const schedule = store[key];
+
+  if (schedule?.notificationId) {
+    await Notifications.cancelScheduledNotificationAsync(
+      schedule.notificationId
+    );
+  }
+
+  delete store[key];
+  await saveCustomVisitStore(store);
 }
