@@ -1,4 +1,5 @@
-import { router } from "expo-router";
+import { useAuth } from "@/context/AuthContext";
+import { router, Redirect, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -30,7 +31,32 @@ import { TempatNongkrong } from "@/types/nongkrong";
 const KATEGORI_LIST = ["Semua", "Kafe", "Workspace", "Outdoor", "Rooftop"];
 const ITEMS_PER_PAGE = 10;
 
-export default function HomeScreen() {
+export default function LandingScreen() {
+  const { user } = useAuth();
+  const { browse } = useLocalSearchParams<{ browse?: string }>();
+  const [role, setRole] = useState<{uid: string; admin: boolean}>();
+  useEffect(() => {
+    let active = true;
+    if (user && browse !== "1") {
+      const uid = user.id;
+      void (async () => {
+        try {
+          const { data, error } = await supabase.rpc("ny_is_admin");
+          if (active) setRole({ uid, admin: !error && data === true });
+        } catch {
+          if (active) setRole({ uid, admin: false });
+        }
+      })();
+    }
+    return () => { active = false; };
+  }, [user?.id, browse]);
+  if (!user) return null;
+  if (browse === "1") return <HomeScreen key={user.id} />;
+  if (role?.uid !== user.id) return <ActivityIndicator style={{flex: 1}} color="#246A59" />;
+  return role.admin ? <Redirect href="/admin" /> : <HomeScreen key={user.id} />;
+}
+
+function HomeScreen() {
   const [notificationModalVisible, setNotificationModalVisible] =
     useState(false);
   const [dataNongkrong, setDataNongkrong] = useState<TempatNongkrong[]>([]);
@@ -191,6 +217,7 @@ export default function HomeScreen() {
       setFavoriteNames((prev) => [...prev, item.nama]);
       const { error } = await supabase.from("spots").insert([
         {
+          cafe_id: Number(item.id),
           name: item.nama,
           category: item.kategori,
           location: item.lokasi,
