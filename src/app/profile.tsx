@@ -1,3 +1,4 @@
+import RolePanel from "@/components/RolePanel";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -206,6 +207,8 @@ export default function ProfileScreen() {
             </Text>
           </View>
         </View>
+
+        <RolePanel key={user.id} uid={user.id} />
 
         <View style={styles.notificationCard}>
           <View style={styles.notificationTextContainer}>
