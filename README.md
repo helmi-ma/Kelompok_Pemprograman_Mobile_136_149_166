@@ -1,56 +1,111 @@
-# Welcome to your Expo app 👋
+# Nongkrongyuk
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Nongkrongyuk adalah aplikasi mobile untuk menemukan tempat nongkrong di Malang, menyimpan tempat favorit, dan berbagi ulasan. Aplikasi dibuat dengan Expo, React Native, dan Supabase.
 
-## Get started
+## Alur Aplikasi
 
-1. Install dependencies
+Saat aplikasi dibuka, sesi login diperiksa terlebih dahulu. Pengguna yang belum login diarahkan ke halaman Login. Setelah login, peran akun diverifikasi: User masuk ke Beranda, sedangkan Admin masuk ke Dashboard Admin.
+
+```mermaid
+flowchart TD
+    START([Buka Nongkrongyuk]) --> SESSION{Sesi login aktif?}
+    SESSION -- Tidak --> HAS_ACCOUNT{Sudah punya akun?}
+    HAS_ACCOUNT -- Ya --> LOGIN[Login]
+    HAS_ACCOUNT -- Belum --> REGISTER[Daftar dengan username, email, dan password]
+    REGISTER --> REG_RESULT{Registrasi berhasil?}
+    REG_RESULT -- Tidak --> REGISTER
+    REG_RESULT -- Ya, sesi aktif --> ROLE
+    REG_RESULT -- Perlu konfirmasi email --> LOGIN
+    LOGIN --> AUTH{Login berhasil?}
+    AUTH -- Tidak --> LOGIN
+    AUTH -- Ya --> ROLE{Peran akun}
+    SESSION -- Ya --> ROLE
+
+    ROLE -- User --> U_HOME
+    ROLE -- Admin --> A_HOME
+
+    subgraph USER["KOTAK USER"]
+        U_HOME[Beranda: cari dan filter tempat] --> U_DETAIL[Lihat detail tempat]
+        U_DETAIL --> U_ACTION{Pilih aktivitas}
+        U_ACTION --> U_FAV[Simpan ke Favorit]
+        U_ACTION --> U_REVIEW[Kirim rating, ulasan, dan foto]
+        U_FAV --> U_MANAGE[Kelola favorit dan jadwal kunjungan]
+        U_MANAGE --> U_REMINDER[Terima pengingat kunjungan atau ulasan]
+        U_HOME --> U_PROFILE[Buka Profil]
+        U_PROFILE --> U_SETTINGS[Atur notifikasi atau lihat informasi akun]
+        U_SETTINGS --> U_LOGOUT[Logout]
+    end
+
+    subgraph ADMIN["KOTAK ADMIN"]
+        A_HOME[Dashboard Admin dan ringkasan data] --> A_MENU{Pilih menu}
+        A_MENU --> A_PLACES[Kelola tempat: tambah, edit, dan hapus]
+        A_PLACES --> A_PROMO[Kirim notifikasi promosi tempat]
+        A_MENU --> A_USERS[Lihat daftar pengguna dan peran]
+        A_MENU --> A_REVIEWS[Kelola ulasan: tambah, edit, dan hapus]
+        A_HOME --> A_USER_HOME[Buka beranda User]
+        A_HOME --> A_PROFILE[Buka Profil]
+        A_PROFILE --> A_LOGOUT[Logout]
+    end
+```
+
+### Kotak User
+
+1. Login atau buat akun baru. Jika konfirmasi email diperlukan, login setelah akun dikonfirmasi.
+2. Cari tempat berdasarkan nama/lokasi atau pilih kategori: Kafe, Workspace, Outdoor, dan Rooftop.
+3. Buka detail tempat untuk melihat informasi dan ulasan.
+4. Simpan tempat ke Favorit, lalu kelola daftar favorit, jadwal kunjungan, dan status kunjungan.
+5. Bagikan rating, komentar, serta foto dari kamera atau galeri.
+6. Dari Profil, atur notifikasi, lihat informasi akun, atau logout.
+
+### Kotak Admin
+
+1. Login menggunakan akun yang sudah diberi peran Admin.
+2. Dashboard menampilkan ringkasan akun, tempat, favorit, dan ulasan.
+3. Menu **Tempat** menyediakan pencarian, filter kategori, tambah/edit/hapus tempat, serta pengiriman promosi.
+4. Menu **Pengguna** menampilkan daftar akun dan peran dalam mode baca saja.
+5. Menu **Ulasan** menyediakan tambah, edit, dan hapus ulasan.
+6. Admin dapat membuka beranda User atau Profil. Akses Admin diverifikasi oleh Supabase; akun tanpa hak Admin tidak dapat menggunakan Dashboard Admin.
+
+## Akun Gmail untuk Testing
+
+Ganti placeholder di bawah dengan alamat Gmail akun uji yang sudah terdaftar di Supabase.
+
+<table>
+  <tr>
+    <td>
+      <strong>Kotak Akun User</strong><br />
+      Gmail: <code>mii@gmail.com</code><br />
+      Password: <code>12345678</code>
+    </td>
+    <td>
+      <strong>Kotak Akun Admin</strong><br />
+      Gmail: <code>admin@gmail.com</code><br />
+      Password: <code>admin1234</code>
+    </td>
+  </tr>
+</table>
+
+Isi placeholder password dengan password akun uji yang aman dibagikan. Jangan gunakan password pribadi atau kredensial produksi.
+
+## Menjalankan Proyek
+
+1. Pasang dependensi:
 
    ```bash
    npm install
    ```
 
-2. Start the app
+2. Buat file `.env` di direktori utama dan isi konfigurasi proyek Supabase:
+
+   ```env
+   EXPO_PUBLIC_SUPABASE_URL=URL_PROYEK_SUPABASE
+   EXPO_PUBLIC_SUPABASE_ANON_KEY=ANON_KEY_SUPABASE
+   ```
+
+3. Jalankan aplikasi:
 
    ```bash
    npx expo start
    ```
 
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
-```
-
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
-
-### Other setup steps
-
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Ikuti petunjuk di terminal untuk membuka aplikasi di perangkat atau emulator. Fitur data, autentikasi, dan dashboard memerlukan konfigurasi Supabase yang sesuai.
